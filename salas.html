@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Salas | Match de decisiones</title>
+<style>
+:root{--bg:#ffe9ef;--ink:#3a1340;--card:#fff;--si:#c92a63;color-scheme:light}
+@media (prefers-color-scheme:dark){:root{--bg:#220b28;--ink:#ffeaf2;--card:#3d1a47;--si:#e8487f;color-scheme:dark}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.45 system-ui,sans-serif;padding:24px 18px}
+main{max-width:420px;margin:auto}
+input,textarea,select,button{font:inherit;width:100%;padding:11px;margin-top:8px;border:2px solid var(--ink);border-radius:14px;background:var(--card);color:var(--ink)}
+button{cursor:pointer;font-weight:700}
+.principal{background:var(--si);border-color:var(--si);color:#fff}
+label{display:block;margin-top:8px}label input{width:auto;margin-right:8px}
+.fila{display:flex;gap:8px}
+.ficha{background:var(--card);border-radius:28px;min-height:240px;display:grid;place-items:center;text-align:center;font-size:2rem;font-weight:800;padding:20px;box-shadow:8px 8px 0 var(--si)}
+a{color:inherit}
+</style>
+</head>
+<body>
+<main id="app">Cargando…</main>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script>
+// Pega aquí los datos de tu proyecto (SOLO la clave pública)
+const SUPABASE_URL = "https://sgfaezcesywygfwakaxu.supabase.co";
+const SUPABASE_KEY = "sb_publishable_ZjYmrFc2t2o8hmHTUflpng_ntcJx-b1";
+
+const CATEGORIAS = {
+  "Cena": "Pizza\nSushi\nEmpanadas\nAsado\nPastas\nTacos",
+  "Película": "Comedia\nTerror\nAcción\nRomance\nAnimación",
+  "Plan": "Cine\nBoliche\nJuegos de mesa\nPicnic\nKaraoke"
+};
+const app = document.getElementById("app");
+const $ = q => app.querySelector(q);
+const $$ = q => [...app.querySelectorAll(q)];
+const esc = t => String(t).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+let db, reloj, vista = 0;
+const ver = html => { clearTimeout(reloj); vista++; app.innerHTML = html; };
+async function rpc(nombre, args) {
+  const { data, error } = await db.rpc(nombre, args);
+  if (error) { alert(error.message); throw error; }
+  return data;
+}
+
+function acceso() {
+  ver(`<h1>Jugar con amigos</h1>
+  <input id="nombre" placeholder="Tu nombre (al crear cuenta)" maxlength="30">
+  <input id="correo" type="email" placeholder="Correo">
+  <input id="clave" type="password" placeholder="Contraseña (mínimo 6)">
+  <button class="principal" id="entrar">Entrar</button><button id="crear">Crear cuenta</button>
+  <p><a href="index.html">Volver al juego sin cuenta</a></p>`);
+  const datos = () => ({ email: $("#correo").value.trim(), password: $("#clave").value });
+  $("#entrar").onclick = async () => {
+    const { error } = await db.auth.signInWithPassword(datos());
+    error ? alert(error.message) : inicio();
+  };
+  $("#crear").onclick = async () => {
+    const { data, error } = await db.auth.signUp({ ...datos(), options: { data: { nombre: $("#nombre").value.trim() } } });
+    if (error) alert(error.message);
+    else if (data.session) inicio();
+    else alert("Revisa tu correo para confirmar la cuenta");
+  };
+}
+
+async function inicio() {
+  clearTimeout(reloj);
+  const d = await rpc("mi_inicio");
+  ver(`<h1>Hola, ${esc(d.yo.nombre)}</h1>
+  <p>Tu código de amigo: <strong>${d.yo.codigo}</strong></p>
+  <div class="fila"><input id="codigo" placeholder="Código de tu amigo"><button id="agregar">Agregar</button></div>
+  ${d.solicitudes.map(s => `<p>${esc(s.nombre)} quiere ser tu amigo/a</p><div class="fila"><button data-id="${s.id}" data-si="1">Aceptar</button><button data-id="${s.id}" data-si="">Rechazar</button></div>`).join("")}
+  <h2>Nueva sala</h2>
+  ${d.amigos.map(a => `<label><input type="checkbox" value="${a.id}">${esc(a.nombre)}</label>`).join("") || "<p>Agrega un amigo para crear una sala.</p>"}
+  <select aria-label="Categoría">${Object.keys(CATEGORIAS).map(c => `<option>${c}</option>`).join("")}</select>
+  <textarea rows="6" aria-label="Opciones, una por línea"></textarea>
+  <button class="principal" id="nueva">Crear sala</button>
+  <h2>Mis salas</h2>
+  ${d.salas.map(s => `<button data-sala="${s.id}">${esc(s.titulo)} ${s.listo ? "✅" : "(te toca votar)"}</button>`).join("") || "<p>Todavía no tienes salas.</p>"}
+  <button id="recargar">Actualizar</button><button id="salir">Cerrar sesión</button>`);
+  const cat = $("select"), lista = $("textarea");
+  const cargar = () => lista.value = CATEGORIAS[cat.value];
+  cat.onchange = cargar; cargar();
+  $("#agregar").onclick = async () => { await rpc("pedir_amistad", { cod: $("#codigo").value }); alert("Solicitud enviada"); inicio(); };
+  $$("[data-si]").forEach(b => b.onclick = async () => { await rpc("responder_amistad", { quien: b.dataset.id, si: !!b.dataset.si }); inicio(); });
+  $("#nueva").onclick = async () => {
+    const id = await rpc("crear_sala", {
+      p_titulo: cat.value,
+      p_opciones: [...new Set(lista.value.split("\n").map(t => t.trim()).filter(Boolean))],
+      p_invitados: $$("input:checked").map(i => i.value)
+    });
+    abrir(id);
+  };
+  $$("[data-sala]").forEach(b => b.onclick = () => abrir(b.dataset.sala));
+  $("#recargar").onclick = inicio;
+  $("#salir").onclick = async () => { await db.auth.signOut(); acceso(); };
+}
+
+async function abrir(id) {
+  clearTimeout(reloj);
+  const antes = vista;
+  const s = await rpc("ver_sala", { s: id });
+  if (antes !== vista) return;
+  if (!s.gente.find(g => g.yo).listo) return votar(id, s, []);
+  const r = s.resultado, n = s.gente.length;
+  const matches = r ? r.filter(x => x.si === n) : [];
+  ver(`<h1>Sala: ${esc(s.titulo)}</h1>
+  ${s.gente.map(g => `<p>${g.listo ? "✅" : "⏳"} ${esc(g.nombre)}</p>`).join("")}
+  ${!r ? "<p>Esperando a los demás…</p>" : `<h2>${matches.length ? "¡Hay match!" : "Lo más votado"}</h2>
+  ${(matches.length ? matches : r.slice(0, 3)).map(x => `<p><strong>${esc(x.o)}</strong> (${x.si} de ${n})</p>`).join("")}`}
+  <button id="volver">Volver</button>`);
+  $("#volver").onclick = inicio;
+  if (!r) reloj = setTimeout(() => abrir(id), 4000);
+}
+
+function votar(id, s, v) {
+  ver(`<p>${v.length + 1} de ${s.opciones.length}</p><div class="ficha">${esc(s.opciones[v.length])}</div>
+  <div class="fila"><button data-v="0">No</button><button data-v="2">⭐</button><button class="principal" data-v="1">Sí</button></div>
+  <button id="volver">Salir</button>`);
+  $$("[data-v]").forEach(b => b.onclick = async () => {
+    v.push(+b.dataset.v);
+    if (v.length < s.opciones.length) return votar(id, s, v);
+    $$("button").forEach(x => x.disabled = true);
+    await rpc("votar", { s: id, v });
+    abrir(id);
+  });
+  $("#volver").onclick = inicio;
+}
+
+(async () => {
+  if (!SUPABASE_URL.startsWith("https://")) return ver("<h1>Falta configurar</h1><p>Pega la URL y la clave pública de Supabase en salas.html.</p>");
+  db = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+  const { data } = await db.auth.getSession();
+  data.session ? inicio() : acceso();
+})();
+</script>
+</body>
+</html>
